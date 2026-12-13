@@ -305,6 +305,12 @@ load_env_file() {
         source "$ACME_ENV_FILE"
         set +a
         info "Loaded environment variables from $ACME_ENV_FILE"
+        # A zone ID pins acme.sh to one zone, which breaks a token shared by
+        # several domains. Zones are looked up by domain name instead.
+        if [[ -n "${CF_Zone_ID:-}" ]]; then
+            info "Ignoring CF_Zone_ID from $ACME_ENV_FILE; zones are looked up by domain name."
+        fi
+        unset CF_Zone_ID
     fi
 }
 
@@ -354,7 +360,7 @@ ensure_cloudflare_ready() {
     if [[ -n "${CF_Key:-}" && -n "${CF_Email:-}" ]]; then
         return 0
     fi
-    if [[ -n "${CF_Token:-}" && -n "${CF_Zone_ID:-}" && -n "${CF_Account_ID:-}" ]]; then
+    if [[ -n "${CF_Token:-}" ]]; then
         return 0
     fi
     err "Cloudflare credentials are not configured. Use the Cloudflare setup option first."
@@ -760,7 +766,7 @@ configure_cloudflare_env() {
     cat <<'EOF' >&2
 Configure Cloudflare DNS API credentials.
   1) Global API key (email + API key)
-  2) Scoped API token (token + zone/account IDs)
+  2) Scoped API token (DNS edit on every zone you issue for)
 EOF
     local choice
     read -rp "Cloudflare credential selection [1]: " choice
@@ -775,20 +781,25 @@ EOF
                 "CF_Email" "$cf_email" \
                 "CF_Key" "$cf_key" \
                 "CF_Token" "" \
-                "CF_Zone_ID" "" \
                 "CF_Account_ID" ""
             ;;
         2)
-            local cf_token cf_zone cf_account
+            local cf_token cf_account
             read -rp "Scoped API token: " cf_token
-            read -rp "Zone ID: " cf_zone
-            read -rp "Account (user) ID: " cf_account
+            if [[ -z "$cf_token" ]]; then
+                err "API token is required."
+                return 0
+            fi
+            read -rp "Account ID (optional, press Enter to skip): " cf_account
+            if [[ -n "$cf_account" && ! "$cf_account" =~ ^[0-9a-fA-F]{32}$ ]]; then
+                err "Account ID must be 32 hexadecimal characters. Leave it blank to skip."
+                return 0
+            fi
             write_env_file \
                 "CF_MODE" "token" \
                 "CF_Email" "" \
                 "CF_Key" "" \
                 "CF_Token" "$cf_token" \
-                "CF_Zone_ID" "$cf_zone" \
                 "CF_Account_ID" "$cf_account"
             ;;
         *)

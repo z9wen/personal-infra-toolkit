@@ -209,6 +209,37 @@ test_prompt_certificate_targets() {
     fi
 }
 
+test_token_mode_needs_only_token() {
+    setup_env
+    printf '2\ntok123\n\n' >"$WORK/in"
+    configure_cloudflare_env <"$WORK/in" >"$WORK/out" 2>&1 || fail "token setup failed"
+    assert_contains "$ACME_ENV_FILE" "CF_MODE=token"
+    assert_contains "$ACME_ENV_FILE" "CF_Token=tok123"
+    if grep -q "CF_Zone_ID" "$ACME_ENV_FILE"; then
+        fail "zone ID must not be written"
+    fi
+    ensure_cloudflare_ready 2>/dev/null || fail "a token alone must be enough"
+}
+
+test_invalid_account_id_is_rejected() {
+    setup_env
+    printf '2\ntok123\nnot-an-account-id\n' >"$WORK/in"
+    configure_cloudflare_env <"$WORK/in" >"$WORK/out" 2>&1 || fail "token setup failed"
+    assert_contains "$WORK/out" "Account ID must be 32 hexadecimal characters"
+    [[ ! -e "$ACME_ENV_FILE" ]] || fail "credentials must not be saved with a bad account ID"
+}
+
+test_legacy_zone_id_is_ignored() {
+    setup_env
+    mkdir -p "$(dirname "$ACME_ENV_FILE")"
+    printf '%s\n' "CF_MODE=token" "CF_Token=tok123" "CF_Zone_ID=0123456789abcdef0123456789abcdef" >"$ACME_ENV_FILE"
+    load_env_file >"$WORK/out" 2>&1
+    assert_contains "$WORK/out" "Ignoring CF_Zone_ID"
+    assert_eq "${CF_Zone_ID:-}" "" "zone ID after load"
+    assert_eq "${CF_Token:-}" "tok123" "token after load"
+    ensure_cloudflare_ready 2>/dev/null || fail "legacy token credentials must still work"
+}
+
 test_menu_survives_missing_acme() {
     setup_env
     rm -f "$ACME_HOME/acme.sh"
@@ -231,6 +262,9 @@ ALL_TESTS=(
     test_gts_classification
     test_variant_detection_prefers_existing
     test_prompt_certificate_targets
+    test_token_mode_needs_only_token
+    test_invalid_account_id_is_rejected
+    test_legacy_zone_id_is_ignored
     test_menu_survives_missing_acme
 )
 
